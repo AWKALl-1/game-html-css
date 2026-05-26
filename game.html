@@ -1,0 +1,685 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>λ coder() → Custom Sandbox Engine</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            user-select: none;
+        }
+
+        body {
+            background-color: #030307;
+            color: #00ff66;
+            font-family: 'Courier New', Courier, monospace;
+            overflow: hidden;
+            width: 100vw;
+            height: 100vh;
+        }
+
+        #viewport {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+            overflow: hidden;
+            background: radial-gradient(circle at center, #0a0d1a 0%, #030307 100%);
+        }
+
+        #world {
+            position: absolute;
+            top: 0;
+            left: 0;
+            height: 100%;
+            width: 6000px;
+        }
+
+        #world::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-image: 
+                linear-gradient(rgba(0, 255, 102, 0.015) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(0, 255, 102, 0.015) 1px, transparent 1px);
+            background-size: 40px 40px;
+            pointer-events: none;
+        }
+
+        .entity {
+            position: absolute;
+            font-weight: bold;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            white-space: nowrap;
+            background: transparent;
+            border: none;
+            box-shadow: none;
+        }
+
+        /* مظهر العناصر أثناء وضع التعديل */
+        .sandbox-mode .entity:not(#player) {
+            border: 1px dashed rgba(0, 255, 255, 0.4) !important;
+            background: rgba(0, 255, 255, 0.05) !important;
+            cursor: move !important;
+        }
+
+        #player {
+            color: #00ffff;
+            text-shadow: 0 0 8px #00ffff;
+            font-size: 14px;
+            z-index: 10;
+        }
+
+        .invincible {
+            animation: blink 0.1s infinite alternate;
+        }
+
+        @keyframes blink {
+            0% { opacity: 0.2; }
+            100% { opacity: 1; }
+        }
+
+        .platform {
+            color: #00ff66;
+            font-size: 14px;
+            justify-content: flex-start;
+            text-shadow: 0 0 4px rgba(0, 255, 102, 0.5);
+        }
+
+        .coin {
+            color: #ff007f;
+            text-shadow: 0 0 8px #ff007f;
+            font-size: 14px;
+        }
+        .world-active .coin {
+            animation: float 0.8s infinite alternate ease-in-out;
+        }
+
+        @keyframes float {
+            0% { transform: translateY(0px); }
+            100% { transform: translateY(-6px); }
+        }
+
+        .spike {
+            color: #ff3333;
+            text-shadow: 0 0 8px #ff3333;
+            font-size: 14px;
+        }
+
+        .enemy {
+            color: #ffaa00;
+            text-shadow: 0 0 8px #ffaa00;
+            font-size: 13px;
+        }
+        .world-active .enemy {
+            animation: glitch 1.5s infinite alternate;
+        }
+
+        @keyframes glitch {
+            0%, 93%, 100% { transform: skew(0deg); filter: hue-rotate(0deg); }
+            94% { transform: skew(15deg); filter: hue-rotate(90deg); }
+            96% { transform: skew(-15deg); filter: hue-rotate(180deg); }
+            98% { transform: skew(5deg); filter: hue-rotate(270deg); }
+        }
+
+        .goal {
+            color: #ffff00;
+            text-shadow: 0 0 15px #ffff00;
+            font-size: 18px;
+        }
+
+        /* لوحة التحكم المخفية للتصميم */
+        #sandbox-panel {
+            display: none;
+            position: absolute;
+            right: 20px;
+            top: 20px;
+            width: 280px;
+            background: rgba(5, 15, 10, 0.95);
+            border: 2px solid #00ffff;
+            padding: 15px;
+            z-index: 500;
+            box-shadow: 0 0 20px rgba(0, 255, 255, 0.3);
+            color: #00ffff;
+        }
+
+        #sandbox-panel h3 {
+            font-size: 14px;
+            margin-bottom: 10px;
+            text-align: center;
+            border-bottom: 1px solid #00ffff;
+            padding-bottom: 5px;
+        }
+
+        .tool-btn {
+            width: 100%;
+            background: transparent;
+            border: 1px solid #00ffff;
+            color: #00ffff;
+            padding: 8px;
+            margin-bottom: 8px;
+            font-family: inherit;
+            font-size: 11px;
+            cursor: pointer;
+            text-align: left;
+        }
+
+        .tool-btn:hover {
+            background: rgba(0, 255, 255, 0.2);
+        }
+
+        /* HUD */
+        #hud {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            z-index: 100;
+            background: rgba(3, 3, 7, 0.85);
+            border: 1px solid #00ff66;
+            padding: 15px;
+            pointer-events: none;
+            box-shadow: 0 0 15px rgba(0, 255, 102, 0.2);
+        }
+
+        #hud p {
+            margin-bottom: 5px;
+            font-size: 13px;
+            letter-spacing: 1px;
+        }
+
+        #hud p span { color: #fff; }
+
+        /* Screens */
+        .screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(3, 3, 7, 0.95);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            z-index: 200;
+        }
+
+        .screen h1 {
+            font-size: 2.8rem;
+            margin-bottom: 20px;
+            letter-spacing: 2px;
+            text-shadow: 0 0 10px currentColor;
+        }
+
+        .screen p { font-size: 1.1rem; margin-bottom: 30px; color: #888; }
+
+        .btn {
+            background: transparent;
+            border: 2px solid currentColor;
+            color: inherit;
+            padding: 12px 32px;
+            font-family: inherit;
+            font-size: 1.1rem;
+            font-weight: bold;
+            cursor: pointer;
+            transition: all 0.15s ease;
+        }
+
+        .btn:hover {
+            background: currentColor;
+            color: #030307;
+            box-shadow: 0 0 15px currentColor;
+        }
+
+        #game-over-screen { color: #ff3333; display: none; }
+        #victory-screen { color: #ffff00; display: none; }
+        #start-screen { color: #00ffff; }
+
+        .controls-info {
+            margin-top: 30px;
+            font-size: 0.85rem !important;
+            color: #00ff66 !important;
+            border-top: 1px dashed rgba(0, 255, 102, 0.3);
+            padding-top: 15px;
+            text-align: center;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="viewport">
+        <div id="hud">
+            <p>&gt;_ INSTANCE: <span id="hud-status" style="color: #00ff66;">INIT</span></p>
+            <p>&gt;_ BUFFER:   <span id="hud-score">00000</span></p>
+            <p>&gt;_ GEMS_MINED:<span id="hud-rubies" style="color: #ff007f;">0</span></p>
+            <p>&gt;_ INTEGRITY: <span id="hud-lives" style="color: #00ffff;">3</span></p>
+        </div>
+
+        <div id="sandbox-panel">
+            <h3>⚙️ SANDBOX ENGINE ACTIVE</h3>
+            <button class="tool-btn" onclick="spawnCustomEntity('platform')">+ Add C++/Java Platform</button>
+            <button class="tool-btn" onclick="spawnCustomEntity('coin')">+ Add Ruby Gem</button>
+            <button class="tool-btn" onclick="spawnCustomEntity('spike')">+ Add Danger Spike</button>
+            <button class="tool-btn" onclick="spawnCustomEntity('enemy')">+ Add Error Enemy</button>
+            <p style="font-size: 10px; color: #888; margin-top: 10px; text-align: center;">Drag items to position them.<br>Press Ctrl+V to close.</p>
+        </div>
+
+        <div id="world" class="world-active">
+            <div id="player" class="entity">λ coder() → {}</div>
+        </div>
+
+        <div id="start-screen" class="screen">
+            <h1>COMPILE_INITIALIZE()</h1>
+            <p>Guide λ_coder through raw machine memory directly into production.</p>
+            <button class="btn" onclick="startGame()">EXECUTE()</button>
+            <p class="controls-info">CONTROLS: [← / →] Move | [↑ / SPACE] Jump <br><span style="color: #00ffff;">💡 Secret: Press Ctrl + V anytime to modify or build the level!</span></p>
+        </div>
+
+        <div id="game-over-screen" class="screen">
+            <h1>[FATAL] SEGMENTATION_FAULT</h1>
+            <p>Process core dumped. Garbage collector reclaimed your thread.</p>
+            <button class="btn" onclick="restartGame()">RECOMPILE()</button>
+        </div>
+
+        <div id="victory-screen" class="screen">
+            <h1>[SUCCESS] BUILD_PASSED</h1>
+            <p>Code successfully compiled and deployed with 0 runtime warnings.</p>
+            <button class="btn" onclick="restartGame()">RUN_AGAIN()</button>
+        </div>
+    </div>
+
+    <script>
+        const worldEl = document.getElementById('world');
+        const playerEl = document.getElementById('player');
+        const viewportEl = document.getElementById('viewport');
+        const sandboxPanel = document.getElementById('sandbox-panel');
+        
+        const hudScore = document.getElementById('hud-score');
+        const hudRubies = document.getElementById('hud-rubies');
+        const hudLives = document.getElementById('hud-lives');
+        const hudStatus = document.getElementById('hud-status');
+
+        const startScreen = document.getElementById('start-screen');
+        const gameOverScreen = document.getElementById('game-over-screen');
+        const victoryScreen = document.getElementById('victory-screen');
+
+        // Physics Configuration
+        const GRAVITY = 0.45;
+        const TERMINAL_VELOCITY = 12;
+        const WALK_SPEED = 5.2;
+        const JUMP_FORCE = -11.0;
+
+        let gameActive = false;
+        let isSandboxMode = false;
+        let score = 0;
+        let rubies = 0;
+        let lives = 3;
+        let invincibilityTimer = 0;
+
+        let player = {
+            x: 150,
+            y: 350,
+            width: 135, 
+            height: 18,
+            vx: 0,
+            vy: 0,
+            grounded: false
+        };
+
+        let keys = { left: false, right: false, up: false };
+
+        let platforms = [];
+        let coins = [];
+        let spikes = [];
+        let enemies = [];
+        let goal = null;
+
+        // Base Initial Map Setup Matrix (6000px length)
+        const mapData = {
+            platforms: [
+                { x: 0, y: 550, w: 750, txt: "void initialize_kernel() { // Establish secure entry pointer floor" },
+                { x: 880, y: 550, w: 600, txt: "while(stack.hasSpace()) { // Allocate memory address space" },
+                { x: 1600, y: 550, w: 650, txt: "try { database.connect(); } catch (NetworkException error) {" },
+                { x: 2450, y: 550, w: 500, txt: "for (int thread = 0; thread < clusters.length; ++thread) {" },
+                { x: 3250, y: 550, w: 600, txt: "while(subsystem_active) { process_events(); }" },
+                { x: 4100, y: 550, w: 700, txt: "switch(response.statusCode) { case 200: log_success();" },
+                { x: 5100, y: 500, w: 900, txt: "if (production_ready) { return System.build(PASSED); } // END" },
+                { x: 250, y: 430, w: 220, txt: "class NodeStructure {}" },
+                { x: 520, y: 320, w: 180, txt: "public item pointer;" },
+                { x: 950, y: 420, w: 240, txt: "std::cout << *memory_ptr;" },
+                { x: 1250, y: 310, w: 190, txt: "Template <typename T>" },
+                { x: 1650, y: 420, w: 160, txt: "AbstractFactory" },
+                { x: 1880, y: 300, w: 220, txt: "Interface PipelineListener" }
+            ],
+            spikes: [
+                { x: 750, y: 565, w: 130, txt: "#define FATAL_CRASH" },
+                { x: 1480, y: 565, w: 120, txt: "asm(\"cli\"); // HALT" },
+                { x: 2250, y: 565, w: 200, txt: "goto corrupt_sector;" }
+            ],
+            coins: [
+                { x: 320, y: 390, txt: "def gem" },
+                { x: 580, y: 280, txt: "def ruby" },
+                { x: 1000, y: 490, txt: "def block" }
+            ],
+            enemies: [
+                { x: 420, y: 528, minX: 100, maxX: 650, speed: 2.0, txt: "NullReferenceException" },
+                { x: 1050, y: 528, minX: 900, maxX: 1400, speed: 2.5, txt: "ERROR_404_NOT_FOUND" }
+            ],
+            goal: { x: 5750, y: 430, w: 210, h: 70, txt: "🏁 GOAL: DEPLOY_PROD 🏁" }
+        };
+
+        function instantiateMap() {
+            document.querySelectorAll('.runtime-node').forEach(el => el.remove());
+            platforms = []; coins = []; spikes = []; enemies = [];
+
+            mapData.platforms.forEach(p => createPlatformNode(p.x, p.y, p.w, p.txt));
+            mapData.spikes.forEach(s => createSpikeNode(s.x, s.y, s.w, s.txt));
+            mapData.coins.forEach(c => createCoinNode(c.x, c.y, c.txt));
+            mapData.enemies.forEach(e => createEnemyNode(e.x, e.y, e.minX, e.maxX, e.speed, e.txt));
+
+            const g = mapData.goal;
+            const goalEl = document.createElement('div');
+            goalEl.className = 'entity goal runtime-node';
+            setupDragAndDrop(goalEl, (x, y) => { g.x = x; g.y = y; goal.x = x; goal.y = y; });
+            goalEl.style.left = g.x + 'px';
+            goalEl.style.top = g.y + 'px';
+            goalEl.style.width = g.w + 'px';
+            goalEl.style.height = g.h + 'px';
+            goalEl.textContent = g.txt;
+            worldEl.appendChild(goalEl);
+            goal = { x: g.x, y: g.y, width: g.w, height: g.h };
+        }
+
+        // Functions to generate object nodes dynamically
+        function createPlatformNode(x, y, w, txt) {
+            const el = document.createElement('div');
+            el.className = 'entity platform runtime-node';
+            el.style.left = x + 'px';
+            el.style.top = y + 'px';
+            el.style.width = w + 'px';
+            el.style.height = '24px';
+            el.textContent = txt;
+            let ref = { x: x, y: y, width: w, height: 24, element: el };
+            setupDragAndDrop(el, (nx, ny) => { ref.x = nx; ref.y = ny; });
+            worldEl.appendChild(el);
+            platforms.push(ref);
+        }
+
+        function createSpikeNode(x, y, w, txt) {
+            const el = document.createElement('div');
+            el.className = 'entity spike runtime-node';
+            el.style.left = x + 'px';
+            el.style.top = y + 'px';
+            el.style.width = w + 'px';
+            el.style.height = '24px';
+            el.textContent = txt;
+            let ref = { x: x, y: y, width: w, height: 24, element: el };
+            setupDragAndDrop(el, (nx, ny) => { ref.x = nx; ref.y = ny; });
+            worldEl.appendChild(el);
+            spikes.push(ref);
+        }
+
+        function createCoinNode(x, y, txt) {
+            const el = document.createElement('div');
+            el.className = 'entity coin runtime-node';
+            el.style.left = x + 'px';
+            el.style.top = y + 'px';
+            el.style.width = '75px';
+            el.style.height = '20px';
+            el.textContent = txt;
+            let ref = { x: x, y: y, width: 75, height: 20, element: el, collected: false };
+            setupDragAndDrop(el, (nx, ny) => { ref.x = nx; ref.y = ny; });
+            worldEl.appendChild(el);
+            coins.push(ref);
+        }
+
+        function createEnemyNode(x, y, minX, maxX, speed, txt) {
+            const el = document.createElement('div');
+            el.className = 'entity enemy runtime-node';
+            el.style.left = x + 'px';
+            el.style.top = y + 'px';
+            el.style.width = '170px';
+            el.style.height = '24px';
+            el.textContent = txt;
+            let ref = { 
+                x: x, y: y, width: 170, height: 24, 
+                minX: minX || (x - 200), maxX: maxX || (x + 200), 
+                speed: speed, dir: 1, element: el 
+            };
+            setupDragAndDrop(el, (nx, ny) => { 
+                ref.x = nx; ref.y = ny; 
+                ref.minX = nx - 200; ref.maxX = nx + 200; 
+            });
+            worldEl.appendChild(el);
+            enemies.push(ref);
+        }
+
+        // إضافة ميزة السحب والإفلات الفريدة لكل عنصر
+        function setupDragAndDrop(element, onDragEnd) {
+            let isDragging = false;
+            let startX, startY, initialLeft, initialTop;
+
+            element.addEventListener('mousedown', (e) => {
+                if (!isSandboxMode) return;
+                isDragging = true;
+                startX = e.clientX;
+                startY = e.clientY;
+                initialLeft = parseInt(element.style.left) || 0;
+                initialTop = parseInt(element.style.top) || 0;
+                e.stopPropagation();
+            });
+
+            window.addEventListener('mousemove', (e) => {
+                if (!isDragging) return;
+                let dx = e.clientX - startX;
+                let dy = e.clientY - startY;
+                let newLeft = initialLeft + dx;
+                let newTop = initialTop + dy;
+                
+                // مغنطة العناصر على المحاذاة (Grid Snapping)
+                newLeft = Math.round(newLeft / 10) * 10;
+                newTop = Math.round(newTop / 10) * 10;
+
+                element.style.left = newLeft + 'px';
+                element.style.top = newTop + 'px';
+                onDragEnd(newLeft, newTop);
+            });
+
+            window.addEventListener('mouseup', () => {
+                isDragging = false;
+            });
+        }
+
+        // إنشاء عناصر مخصصة من لوحة التحكم التفاعلية
+        function spawnCustomEntity(type) {
+            let camX = Math.abs(parseInt(worldEl.style.transform.replace(/[^\d.-]/g, ''))) || 0;
+            let spawnX = camX + (viewportEl.clientWidth / 2) - 50;
+            let spawnY = 300;
+
+            if (type === 'platform') createPlatformNode(spawnX, spawnY, 200, "custom_platform_block();");
+            if (type === 'coin') createCoinNode(spawnX, spawnY, "def custom_gem");
+            if (type === 'spike') createSpikeNode(spawnX, spawnY, 150, "throw new CriticalFault();");
+            if (type === 'enemy') createEnemyNode(spawnX, spawnY, spawnX - 150, spawnX + 150, 2, "CUSTOM_ERR_500");
+        }
+
+        // مراقبة اختصار الكيبورد السري Ctrl + V
+        window.addEventListener('keydown', e => {
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
+                e.preventDefault();
+                toggleSandboxMode();
+            }
+            
+            if (!gameActive || isSandboxMode) return;
+            if (e.key === 'ArrowLeft') keys.left = true;
+            if (e.key === 'ArrowRight') keys.right = true;
+            if (e.key === 'ArrowUp' || e.key === ' ') { keys.up = true; e.preventDefault(); }
+        });
+
+        function toggleSandboxMode() {
+            isSandboxMode = !isSandboxMode;
+            if (isSandboxMode) {
+                document.body.classList.add('sandbox-mode');
+                worldEl.classList.remove('world-active');
+                sandboxPanel.style.display = 'block';
+                hudStatus.textContent = "SANDBOX";
+                hudStatus.style.color = "#00ffff";
+                keys.left = keys.right = keys.up = false; // تجميد الحركة
+            } else {
+                document.body.classList.remove('sandbox-mode');
+                worldEl.classList.add('world-active');
+                sandboxPanel.style.display = 'none';
+                hudStatus.textContent = "STABLE";
+                hudStatus.style.color = "#00ff66";
+            }
+        }
+
+        function boxIntersect(b1, b2) {
+            return b1.x < b2.x + b2.width && b1.x + b1.width > b2.x && b1.y < b2.y + b2.height && b1.y + b1.height > b2.y;
+        }
+
+        window.addEventListener('keyup', e => {
+            if (e.key === 'ArrowLeft') keys.left = false;
+            if (e.key === 'ArrowRight') keys.right = false;
+            if (e.key === 'ArrowUp' || e.key === ' ') keys.up = false;
+        });
+
+        function applyDamage() {
+            if (invincibilityTimer > 0 || isSandboxMode) return;
+            lives--;
+            updateHUD();
+            if (lives <= 0) { terminateSession(false); } 
+            else {
+                player.x = 150; player.y = 350; player.vx = 0; player.vy = 0;
+                invincibilityTimer = 90;
+                playerEl.classList.add('invincible');
+            }
+        }
+
+        function updateHUD() {
+            hudScore.textContent = String(score).padStart(5, '0');
+            hudRubies.textContent = rubies;
+            hudLives.textContent = lives;
+        }
+
+        function loop() {
+            if (!gameActive) return;
+
+            if (!isSandboxMode) {
+                if (invincibilityTimer > 0) {
+                    invincibilityTimer--;
+                    if (invincibilityTimer === 0) playerEl.classList.remove('invincible');
+                }
+
+                // Horizontal Movement Physics
+                if (keys.left) player.vx = -WALK_SPEED;
+                else if (keys.right) player.vx = WALK_SPEED;
+                else player.vx = 0;
+
+                player.x += player.vx;
+                if (player.x < 0) player.x = 0;
+                if (player.x > 6000 - player.width) player.x = 6000 - player.width;
+
+                let currentBox = { x: player.x, y: player.y, width: player.width, height: player.height };
+                for (let plat of platforms) {
+                    if (boxIntersect(currentBox, plat)) {
+                        if (player.vx > 0) player.x = plat.x - player.width;
+                        if (player.vx < 0) player.x = plat.x + plat.width;
+                    }
+                }
+
+                // Vertical Movement Physics
+                player.vy += GRAVITY;
+                if (player.vy > TERMINAL_VELOCITY) player.vy = TERMINAL_VELOCITY;
+                player.y += player.vy;
+                player.grounded = false;
+
+                currentBox = { x: player.x, y: player.y, width: player.width, height: player.height };
+                for (let plat of platforms) {
+                    if (boxIntersect(currentBox, plat)) {
+                        if (player.vy > 0) {
+                            player.y = plat.y - player.height; player.vy = 0; player.grounded = true;
+                        } else if (player.vy < 0) {
+                            player.y = plat.y + plat.height; player.vy = 0;
+                        }
+                    }
+                }
+
+                if (keys.up && player.grounded) { player.vy = JUMP_FORCE; player.grounded = false; }
+                if (player.y > viewportEl.clientHeight + 80) applyDamage();
+
+                // Object intersection loops
+                currentBox = { x: player.x, y: player.y, width: player.width, height: player.height };
+                for (let coin of coins) {
+                    if (!coin.collected && boxIntersect(currentBox, coin)) {
+                        coin.collected = true; coin.element.style.display = 'none';
+                        rubies++; score += 250; updateHUD();
+                    }
+                }
+                for (let spike of spikes) { if (boxIntersect(currentBox, spike)) applyDamage(); }
+                
+                // Update active dynamic enemy paths
+                for (let enemy of enemies) {
+                    enemy.x += enemy.speed * enemy.dir;
+                    if (enemy.x <= enemy.minX) { enemy.x = enemy.minX; enemy.dir = 1; }
+                    else if (enemy.x >= enemy.maxX) { enemy.x = enemy.maxX; enemy.dir = -1; }
+                    enemy.element.style.left = enemy.x + 'px';
+                    if (boxIntersect(currentBox, enemy)) applyDamage();
+                }
+
+                if (boxIntersect(currentBox, goal)) terminateSession(true);
+            }
+
+            // Sync visual updates
+            playerEl.style.left = player.x + 'px';
+            playerEl.style.top = player.y + 'px';
+
+            // Fluid Camera Logic
+            let targetCamX = -player.x + (viewportEl.clientWidth / 2) - (player.width / 2);
+            if (targetCamX > 0) targetCamX = 0;
+            const maxScroll = -(6000 - viewportEl.clientWidth);
+            if (targetCamX < maxScroll) targetCamX = maxScroll;
+            worldEl.style.transform = `translateX(${targetCamX}px)`;
+
+            requestAnimationFrame(loop);
+        }
+
+        function startGame() {
+            startScreen.style.display = 'none';
+            gameOverScreen.style.display = 'none';
+            victoryScreen.style.display = 'none';
+            if(isSandboxMode) toggleSandboxMode();
+            hudStatus.textContent = "STABLE";
+            hudStatus.style.color = "#00ff66";
+            
+            score = 0; rubies = 0; lives = 3; invincibilityTimer = 0;
+            playerEl.classList.remove('invincible');
+            player.x = 150; player.y = 350; player.vx = 0; player.vy = 0;
+
+            updateHUD();
+            instantiateMap();
+            
+            if (!gameActive) { gameActive = true; requestAnimationFrame(loop); }
+        }
+
+        function terminateSession(victory = false) {
+            gameActive = false;
+            if (victory) {
+                hudStatus.textContent = "DEPLOYED"; hudStatus.style.color = "#ffff00";
+                victoryScreen.style.display = 'flex';
+            } else {
+                hudStatus.textContent = "CORE_DUMP"; hudStatus.style.color = "#ff3333";
+                gameOverScreen.style.display = 'flex';
+            }
+        }
+
+        function restartGame() { startGame(); }
+    </script>
+</body>
+</html>
